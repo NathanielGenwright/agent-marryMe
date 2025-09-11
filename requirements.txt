@@ -1,0 +1,17 @@
+# Agent MarryMe v1.0 Dependencies
+# Core data processing
+pandas==2.3.2
+numpy==2.3.3
+
+# Excel file support
+openpyxl==3.1.5
+et-xmlfile==2.0.0
+xlrd==2.0.2
+
+# Date/time handling
+python-dateutil==2.9.0.post0
+pytz==2025.2
+tzdata==2025.2
+
+# Utilities
+six==1.17.0
