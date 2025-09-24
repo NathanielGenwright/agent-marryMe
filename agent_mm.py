@@ -12,15 +12,69 @@ import logging
 from datetime import datetime
 from pathlib import Path
 import sys
+import time
+import threading
+from watchdog.observers import Observer
+from watchdog.events import FileSystemEventHandler
+
+class FileUploadHandler(FileSystemEventHandler):
+    """Custom file system event handler for monitoring file uploads"""
+    
+    def __init__(self, agent):
+        self.agent = agent
+        self.supported_extensions = {'.csv', '.xlsx', '.xls'}
+        self.processing_lock = threading.Lock()
+        
+    def on_created(self, event):
+        """Handle file creation events"""
+        if event.is_directory:
+            return
+            
+        file_path = Path(event.src_path)
+        
+        # Check if it's a supported file type
+        if file_path.suffix.lower() in self.supported_extensions:
+            self.agent.logger.info(f"New file detected: {file_path.name}")
+            
+            # Wait a moment for file to be fully written
+            time.sleep(2)
+            
+            # Trigger processing if we're not already processing
+            with self.processing_lock:
+                if not self.agent.is_processing:
+                    self.agent.logger.info(f"Triggering workflow for: {file_path.name}")
+                    threading.Thread(target=self.agent.check_and_process, daemon=True).start()
+    
+    def on_moved(self, event):
+        """Handle file move events (sometimes files are moved instead of created)"""
+        if not event.is_directory:
+            file_path = Path(event.dest_path)
+            if file_path.suffix.lower() in self.supported_extensions:
+                self.agent.logger.info(f"File moved to monitor directory: {file_path.name}")
+                
+                # Wait a moment for file to be fully written
+                time.sleep(2)
+                
+                # Trigger processing if we're not already processing
+                with self.processing_lock:
+                    if not self.agent.is_processing:
+                        self.agent.logger.info(f"Triggering workflow for moved file: {file_path.name}")
+                        threading.Thread(target=self.agent.check_and_process, daemon=True).start()
 
 class AgentMarryMe:
-    def __init__(self):
+    def __init__(self, monitor_mode=False):
         self.monitor_path = "/Users/munin8/Library/CloudStorage/OneDrive-MuniBilling/_downloads/_maryMe"
         self.processed_path = f"{self.monitor_path}/processed"
         self.backup_dir = Path("backup")
         self.output_dir = Path("output")
         self.logs_dir = Path("logs")
         self.favorites_file = Path("favorites.json")
+        
+        # Monitoring configuration
+        self.monitor_mode = monitor_mode
+        self.is_processing = False
+        self.observer = None
+        self.file_handler = None
         
         # Ensure directories exist
         self.backup_dir.mkdir(exist_ok=True)
@@ -476,6 +530,221 @@ class AgentMarryMe:
             
         return moved_files
 
+    def start_monitoring(self):
+        """Start file system monitoring"""
+        try:
+            # Ensure monitor directory exists
+            monitor_dir = Path(self.monitor_path)
+            if not monitor_dir.exists():
+                print(f"❌ Monitor directory not found: {self.monitor_path}")
+                self.logger.error(f"Monitor directory not found: {self.monitor_path}")
+                return False
+            
+            # Create file handler and observer
+            self.file_handler = FileUploadHandler(self)
+            self.observer = Observer()
+            self.observer.schedule(self.file_handler, self.monitor_path, recursive=False)
+            
+            # Start monitoring
+            self.observer.start()
+            self.logger.info(f"Started monitoring directory: {self.monitor_path}")
+            print(f"👀 Started monitoring: {self.monitor_path}")
+            print("📁 Supported file types: .csv, .xlsx, .xls")
+            print("⏳ Waiting for file uploads... (Press Ctrl+C to stop)")
+            return True
+            
+        except Exception as e:
+            error_msg = f"Failed to start monitoring: {e}"
+            print(f"❌ {error_msg}")
+            self.logger.error(error_msg)
+            return False
+    
+    def stop_monitoring(self):
+        """Stop file system monitoring"""
+        if self.observer and self.observer.is_alive():
+            self.observer.stop()
+            self.observer.join()
+            self.logger.info("Stopped file system monitoring")
+            print("🛑 Stopped monitoring")
+    
+    def check_and_process(self):
+        """Check files and trigger workflow if conditions are met"""
+        try:
+            # Set processing flag
+            self.is_processing = True
+            
+            # Wait a moment to ensure all files are fully uploaded
+            time.sleep(3)
+            
+            # Scan for files
+            files = self.scan_files()
+            
+            if len(files) >= 2:
+                print(f"\n🚨 Activity detected! Found {len(files)} files")
+                self.logger.info(f"Processing triggered: {len(files)} files found")
+                
+                # Trigger the workflow
+                self.process_files_workflow()
+            else:
+                self.logger.info(f"Files detected but not enough for processing: {len(files)}")
+                if len(files) == 1:
+                    print(f"📄 Found 1 file: {files[0].name}")
+                    print("⏳ Waiting for second file...")
+                    
+        except Exception as e:
+            error_msg = f"Error during check and process: {e}"
+            print(f"❌ {error_msg}")
+            self.logger.error(error_msg)
+        finally:
+            # Reset processing flag
+            self.is_processing = False
+    
+    def process_files_workflow(self):
+        """Execute the complete file processing workflow"""
+        # This is essentially the existing run() method logic
+        # but without the main loop and initial setup
+        
+        # Scan for files
+        files = self.scan_files()
+        
+        if len(files) < 2:
+            print("⏳ Not enough files for processing")
+            return
+            
+        print(f"📄 Processing {len(files)} files!")
+        
+        # Display file information
+        self.display_file_info(files)
+        
+        # Create backup FIRST (before any processing)
+        backup_file = self.create_backup(files)
+        if not backup_file:
+            print("❌ Cannot proceed without successful backup")
+            return
+        
+        # If we have exactly 2 files, proceed with enhanced workflow
+        if len(files) == 2:
+            # Use the existing workflow logic
+            result = self.run_workflow_for_files(files, backup_file)
+            return result
+        else:
+            print(f"\n⚠️  Found {len(files)} files. Agent works best with exactly 2 files.")
+            print("💡 Consider moving extra files or processing in pairs.")
+            return False
+    
+    def run_workflow_for_files(self, files, backup_file):
+        """Run the core workflow for a pair of files"""
+        # This contains the main workflow logic from the original run() method
+        
+        while True:  # Restart loop for user corrections
+            # Step 1: Identify source and target files
+            source_file, target_file = self.select_source_target_files(files)
+            if not source_file or not target_file:
+                return False
+            
+            # Handle restart request
+            if source_file == "RESTART":
+                print("🔄 Restarting from the beginning...")
+                continue
+            
+            # Get headers for both files
+            source_headers = self.read_file_headers(source_file)
+            target_headers = self.read_file_headers(target_file)
+            
+            if not source_headers or not target_headers:
+                print("❌ Cannot read headers from files")
+                return False
+            
+            # Step 2: Check for favorites or create new mapping
+            favorite_name = self.show_favorites_menu()
+            
+            # Handle restart request
+            if favorite_name == "RESTART":
+                print("🔄 Going back to file selection...")
+                continue
+            
+            if favorite_name:
+                # Apply favorite mapping
+                source_match_col, target_match_col, population_rules = self.apply_favorite_mapping(
+                    favorite_name, source_headers, target_headers)
+                    
+                if not source_match_col:
+                    print("❌ Favorite mapping failed, falling back to manual selection")
+                    favorite_name = None
+            
+            if not favorite_name:
+                # Manual selection workflow
+                print("\n🔗 Manual Mapping Setup:")
+                
+                # Get matching columns
+                print(f"Which column from SOURCE file '{source_file.name}' to match on?")
+                source_match_col = self.get_user_column_choice(source_headers, source_file.name, "matching")
+                if not source_match_col:
+                    return False
+                if source_match_col == "RESTART":
+                    print("🔄 Restarting from file selection...")
+                    continue
+                    
+                print(f"\nWhich column from TARGET file '{target_file.name}' matches '{source_match_col}'?")
+                target_match_col = self.get_user_column_choice(target_headers, target_file.name, f"matching with '{source_match_col}'")
+                if not target_match_col:
+                    return False
+                if target_match_col == "RESTART":
+                    print("🔄 Restarting from file selection...")
+                    continue
+                
+                print(f"\n✅ Matching strategy:")
+                print(f"   SOURCE[{source_match_col}] ↔ TARGET[{target_match_col}]")
+                
+                # Get population rules
+                population_rules = self.get_population_rules(target_file.name, target_headers, source_file.name, source_headers)
+                if not population_rules:
+                    return False
+            
+            # Display final mapping
+            print(f"\n🔗 Final Population Rules:")
+            for rule in population_rules:
+                print(f"   TARGET[{rule['target_col']}] ← SOURCE[{rule['source_col']}]")
+            
+            print(f"\n💡 Note: Only BLANK fields in target will be updated, existing data will be skipped")
+            
+            # Confirm before proceeding
+            confirm = input("\n🚀 Proceed with matching and population? (y/n/restart): ").strip().lower()
+            if confirm in ['restart', 'back']:
+                print("🔄 Restarting from file selection...")
+                continue
+            elif confirm in ['y', 'yes']:
+                result_file = self.perform_vlookup_with_population(
+                    source_file, target_file, source_match_col, target_match_col, population_rules)
+                    
+                if result_file:
+                    print(f"\n🎉 Matching and population completed successfully!")
+                    print(f"📁 Backup: {backup_file}")
+                    print(f"📊 Results: {result_file}")
+                    
+                    # Offer to save as favorite (only if manual mapping)
+                    if not favorite_name:
+                        self.save_mapping_as_favorite(source_match_col, target_match_col, population_rules)
+                    
+                    # Move processed files to processed folder
+                    print(f"\n📂 Moving processed files to processed folder...")
+                    moved_files = self.move_files_to_processed([source_file, target_file])
+                    
+                    print(f"\n✅ Workflow completed successfully!")
+                    print(f"📁 Original files backed up and moved to processed/")
+                    if self.monitor_mode:
+                        print(f"👀 Continuing to monitor for new files...")
+                    return True
+                        
+                else:
+                    print(f"⚠️ No updates were made")
+                    # Move files anyway since they were processed
+                    self.move_files_to_processed([source_file, target_file])
+                    return False
+            else:
+                print("👋 Operation cancelled by user")
+                return False
+
     def perform_vlookup(self, file1_path, file2_path, match_col1, match_col2):
         """Perform VLOOKUP-style matching between files"""
         print(f"\n📊 Performing VLOOKUP...")
@@ -523,22 +792,57 @@ class AgentMarryMe:
             return None
     
     def run(self):
-        """Main agent execution with enhanced workflow and restart capability"""
-        print("🤖 Agent MarryMe v1.0 starting...")
+        """Main agent execution with monitoring and one-time modes"""
+        if self.monitor_mode:
+            return self.run_monitor_mode()
+        else:
+            return self.run_one_time_mode()
+    
+    def run_monitor_mode(self):
+        """Run in continuous monitoring mode"""
+        print("🤖 Agent MarryMe v1.1 - Monitor Mode")
         print(f"👀 Monitoring: {self.monitor_path}")
-        self.logger.info("Agent MarryMe v1.0 started")
+        self.logger.info("Agent MarryMe v1.1 started in monitor mode")
+        
+        # Start file system monitoring
+        if not self.start_monitoring():
+            return False
+        
+        try:
+            # Keep the process running
+            while True:
+                time.sleep(1)
+        except KeyboardInterrupt:
+            print("\n👋 Shutting down Agent MarryMe...")
+            self.stop_monitoring()
+            self.logger.info("Agent MarryMe stopped by user")
+            return True
+        except Exception as e:
+            error_msg = f"Monitoring error: {e}"
+            print(f"❌ {error_msg}")
+            self.logger.error(error_msg)
+            self.stop_monitoring()
+            return False
+    
+    def run_one_time_mode(self):
+        """Run in one-time processing mode (original behavior)"""
+        print("🤖 Agent MarryMe v1.1 - One-Time Mode")
+        print(f"👀 Checking: {self.monitor_path}")
+        self.logger.info("Agent MarryMe v1.1 started in one-time mode")
         
         while True:  # Main restart loop
             # Scan for files
             files = self.scan_files()
             
             if len(files) == 0:
-                print("⏳ No files found. Waiting for files to be dropped...")
-                return
+                print("⏳ No files found. Drop files in the monitored directory and run again.")
+                print("💡 Or try: python agent_mm.py --monitor  (for continuous monitoring)")
+                return False
             elif len(files) == 1:
                 print(f"📄 Found 1 file: {files[0].name}")
-                print("⏳ Waiting for second file to perform matching...")
-                return
+                print("⏳ Need 2 files to perform matching. Add another file and run again.")
+                print("💡 Or try: python agent_mm.py --monitor  (for continuous monitoring)")
+                return False
             else:
                 print(f"📄 Found {len(files)} files!")
             
@@ -549,121 +853,31 @@ class AgentMarryMe:
             backup_file = self.create_backup(files)
             if not backup_file:
                 print("❌ Cannot proceed without successful backup")
-                return
+                return False
             
             # If we have exactly 2 files, proceed with enhanced workflow
             if len(files) == 2:
-                # Step 1: Identify source and target files
-                source_file, target_file = self.select_source_target_files(files)
-                if not source_file or not target_file:
-                    return
-                
-                # Handle restart request
-                if source_file == "RESTART":
-                    print("🔄 Restarting from the beginning...")
-                    continue
-                
-                # Get headers for both files
-                source_headers = self.read_file_headers(source_file)
-                target_headers = self.read_file_headers(target_file)
-                
-                if not source_headers or not target_headers:
-                    print("❌ Cannot read headers from files")
-                    return
-                
-                # Step 2: Check for favorites or create new mapping
-                favorite_name = self.show_favorites_menu()
-                
-                # Handle restart request
-                if favorite_name == "RESTART":
-                    print("🔄 Going back to file selection...")
-                    continue
-                
-                if favorite_name:
-                    # Apply favorite mapping
-                    source_match_col, target_match_col, population_rules = self.apply_favorite_mapping(
-                        favorite_name, source_headers, target_headers)
-                        
-                    if not source_match_col:
-                        print("❌ Favorite mapping failed, falling back to manual selection")
-                        favorite_name = None
-                
-                if not favorite_name:
-                    # Manual selection workflow
-                    print("\n🔗 Manual Mapping Setup:")
-                    
-                    # Get matching columns
-                    print(f"Which column from SOURCE file '{source_file.name}' to match on?")
-                    source_match_col = self.get_user_column_choice(source_headers, source_file.name, "matching")
-                    if not source_match_col:
-                        return
-                    if source_match_col == "RESTART":
-                        print("🔄 Restarting from file selection...")
-                        continue
-                        
-                    print(f"\nWhich column from TARGET file '{target_file.name}' matches '{source_match_col}'?")
-                    target_match_col = self.get_user_column_choice(target_headers, target_file.name, f"matching with '{source_match_col}'")
-                    if not target_match_col:
-                        return
-                    if target_match_col == "RESTART":
-                        print("🔄 Restarting from file selection...")
-                        continue
-                    
-                    print(f"\n✅ Matching strategy:")
-                    print(f"   SOURCE[{source_match_col}] ↔ TARGET[{target_match_col}]")
-                    
-                    # Get population rules
-                    population_rules = self.get_population_rules(target_file.name, target_headers, source_file.name, source_headers)
-                    if not population_rules:
-                        return
-                
-                # Display final mapping
-                print(f"\n🔗 Final Population Rules:")
-                for rule in population_rules:
-                    print(f"   TARGET[{rule['target_col']}] ← SOURCE[{rule['source_col']}]")
-                
-                print(f"\n💡 Note: Only BLANK fields in target will be updated, existing data will be skipped")
-                
-                # Confirm before proceeding
-                confirm = input("\n🚀 Proceed with matching and population? (y/n/restart): ").strip().lower()
-                if confirm in ['restart', 'back']:
-                    print("🔄 Restarting from file selection...")
-                    continue
-                elif confirm in ['y', 'yes']:
-                    result_file = self.perform_vlookup_with_population(
-                        source_file, target_file, source_match_col, target_match_col, population_rules)
-                        
-                    if result_file:
-                        print(f"\n🎉 Matching and population completed successfully!")
-                        print(f"📁 Backup: {backup_file}")
-                        print(f"📊 Results: {result_file}")
-                        
-                        # Offer to save as favorite (only if manual mapping)
-                        if not favorite_name:
-                            self.save_mapping_as_favorite(source_match_col, target_match_col, population_rules)
-                        
-                        # Move processed files to processed folder
-                        print(f"\n📂 Moving processed files to processed folder...")
-                        moved_files = self.move_files_to_processed([source_file, target_file])
-                        
-                        print(f"\n✅ Agent MarryMe v1.0 completed successfully!")
-                        print(f"📁 Original files backed up and moved to processed/")
-                        print(f"🔄 Ready for next batch of files!")
-                        return
-                            
-                    else:
-                        print(f"⚠️ No updates were made")
-                        # Move files anyway since they were processed
-                        self.move_files_to_processed([source_file, target_file])
-                        return
-                else:
-                    print("👋 Operation cancelled by user")
-                    return
+                result = self.run_workflow_for_files(files, backup_file)
+                if result:
+                    print(f"\n✅ Agent MarryMe v1.1 completed successfully!")
+                    print(f"🔄 Ready for next batch of files!")
+                return result
             else:
                 print(f"\n⚠️  Found {len(files)} files. Agent works best with exactly 2 files.")
                 print("💡 Consider moving extra files or processing in pairs.")
-                return
+                return False
 
 if __name__ == "__main__":
-    agent = AgentMarryMe()
+    import argparse
+    
+    # Parse command line arguments
+    parser = argparse.ArgumentParser(description='Agent MarryMe - File Matching & Merging Agent')
+    parser.add_argument('--monitor', '-m', action='store_true', 
+                       help='Run in continuous monitoring mode (watches for file uploads)')
+    parser.add_argument('--version', '-v', action='version', version='Agent MarryMe v1.1')
+    
+    args = parser.parse_args()
+    
+    # Create and run agent
+    agent = AgentMarryMe(monitor_mode=args.monitor)
     agent.run()

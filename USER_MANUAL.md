@@ -1,10 +1,12 @@
-# Agent MarryMe v1.0 - User Manual
+# Agent MarryMe v1.1 - User Manual
 
 ## Table of Contents
 - [Quick Start Guide](#quick-start-guide)
 - [Installation](#installation)
 - [Basic Usage](#basic-usage)
+- [Monitor Mode (NEW!)](#monitor-mode-new)
 - [Advanced Features](#advanced-features)
+- [Command Line Options](#command-line-options)
 - [Troubleshooting](#troubleshooting)
 - [FAQ](#faq)
 
@@ -13,12 +15,18 @@
 ### What is Agent MarryMe?
 Agent MarryMe is an intelligent file processing agent that automatically detects CSV/Excel files in your OneDrive folder and helps you merge data between them using VLOOKUP-style operations. Think of it as an interactive, intelligent version of Excel's VLOOKUP function.
 
-### 30-Second Start
+### 30-Second Start - One-Time Mode
 1. Drop 2 CSV/Excel files in your OneDrive `_maryMe` folder
 2. Run `python agent_mm.py`
 3. Follow the prompts to select matching columns
 4. Let the agent populate blank fields
 5. Files are automatically backed up and moved to `processed/`
+
+### 30-Second Start - Monitor Mode (NEW!)
+1. Run `python agent_mm.py --monitor`
+2. Drop CSV/Excel files anytime - agent detects automatically
+3. Follow the prompts when 2+ files are detected
+4. Keep running - processes multiple batches continuously
 
 ## Installation
 
@@ -134,6 +142,84 @@ Add another field? (y/n or 'that's it'): that's it
 📂 Files moved to processed/ folder
 ```
 
+## Monitor Mode (NEW!)
+
+Monitor Mode is a revolutionary feature in v1.1 that enables continuous, real-time file monitoring. Instead of manually running the agent each time you have files to process, Monitor Mode watches your directory and automatically triggers the workflow when files are uploaded.
+
+### How Monitor Mode Works
+
+1. **Real-time Detection**: Uses advanced file system events to detect when CSV/Excel files are uploaded
+2. **Automatic Triggering**: Starts the interactive workflow when 2+ compatible files are found
+3. **Multi-session Processing**: Handles multiple file upload sessions without restart
+4. **Thread-safe**: Prevents conflicts when multiple files are uploaded simultaneously
+5. **Graceful Control**: Stop anytime with Ctrl+C
+
+### Starting Monitor Mode
+
+```bash
+# Start continuous monitoring
+python agent_mm.py --monitor
+
+# Output:
+🤖 Agent MarryMe v1.1 - Monitor Mode
+👀 Started monitoring: /Users/munin8/Library/CloudStorage/OneDrive-MuniBilling/_downloads/_maryMe
+📁 Supported file types: .csv, .xlsx, .xls
+⏳ Waiting for file uploads... (Press Ctrl+C to stop)
+```
+
+### Monitor Mode Workflow
+
+1. **Upload Detection**: Agent detects when you upload files
+```
+🚨 Activity detected! Found 2 files
+📄 Processing 2 files!
+```
+
+2. **Standard Workflow**: The same interactive prompts as one-time mode
+3. **Completion**: After processing, continues monitoring
+```
+✅ Workflow completed successfully!
+📁 Original files backed up and moved to processed/
+👀 Continuing to monitor for new files...
+```
+
+### When to Use Monitor Mode
+
+**✅ Perfect for:**
+- Processing multiple batches throughout the day
+- Shared folders where files are uploaded periodically  
+- Automated workflows where files arrive from external systems
+- Long-running data processing sessions
+
+**⚠️ Consider one-time mode for:**
+- Single file processing sessions
+- Testing and development
+- When you prefer manual control over timing
+
+### Monitor Mode Best Practices
+
+1. **Clean Start**: Clear the monitored directory before starting
+2. **File Naming**: Use descriptive names to easily identify source vs target
+3. **Batch Processing**: Upload related files close together in time
+4. **Monitoring**: Check logs regularly for processing status
+5. **Shutdown**: Always use Ctrl+C for clean shutdown
+
+### Monitor Mode Troubleshooting
+
+**Files not detected?**
+- Check file extensions (.csv, .xlsx, .xls only)
+- Ensure files are completely uploaded (not still copying)
+- Verify monitor directory path is correct
+
+**Processing not starting?**
+- Make sure you have exactly 2+ compatible files
+- Check that previous processing completed
+- Look in logs for error messages
+
+**Want to stop?**
+- Press Ctrl+C for graceful shutdown
+- Agent will finish current processing then exit safely
+
 ## Advanced Features
 
 ### Favorites System
@@ -187,6 +273,78 @@ logs/agent_mm_20250910.log
 - Timestamped to avoid conflicts
 - Clears main folder for next batch
 - Maintains complete audit trail
+
+## Command Line Options
+
+Agent MarryMe v1.1 supports several command line options for different use cases:
+
+### Available Commands
+
+```bash
+python agent_mm.py           # One-time processing mode (default)
+python agent_mm.py --monitor # Continuous monitoring mode  
+python agent_mm.py -m        # Short form of --monitor
+python agent_mm.py --version # Show version information
+python agent_mm.py -v        # Short form of --version
+python agent_mm.py --help    # Show help and usage
+python agent_mm.py -h        # Short form of --help
+```
+
+### Command Details
+
+**One-time Mode (Default)**
+```bash
+python agent_mm.py
+```
+- Scans directory once for files
+- Processes if 2+ files found, exits otherwise  
+- Original behavior from v1.0
+- Best for single processing sessions
+
+**Monitor Mode**
+```bash
+python agent_mm.py --monitor
+# or
+python agent_mm.py -m
+```
+- Continuously watches directory for file uploads
+- Automatically triggers workflow when files detected
+- Handles multiple processing sessions
+- Graceful shutdown with Ctrl+C
+
+**Version Information**
+```bash
+python agent_mm.py --version
+# Output: Agent MarryMe v1.1
+```
+
+**Help**
+```bash
+python agent_mm.py --help
+# Shows usage instructions and available options
+```
+
+### Examples by Use Case
+
+**Single Processing Session**
+```bash
+# Upload files, then run once
+python agent_mm.py
+```
+
+**Multiple Processing Sessions**  
+```bash
+# Start monitoring, upload files anytime
+python agent_mm.py --monitor
+```
+
+**Scripting and Automation**
+```bash
+# Check version in scripts
+if [[ $(python agent_mm.py --version) == *"v1.1"* ]]; then
+  echo "Version check passed"
+fi
+```
 
 ## Troubleshooting
 
